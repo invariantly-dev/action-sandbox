@@ -1,0 +1,13 @@
+# QA sandbox for the invariantly GitHub Action (invariantly-dev/invariantly#43).
+version: 0
+rules:
+  - id: INV-01
+    statement: An order is never shipped before it is paid.
+    source: sandbox
+    rationale: Exercises the Action's pass case.
+  - id: INV-02
+    statement: A refund never exceeds the amount paid.
+    source: sandbox
+    rationale: Exercises the Action's fail case when its marker is dropped.
+contract_paths:
+  - "api/**"

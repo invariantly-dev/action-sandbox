@@ -1,0 +1,12 @@
+name: invariants
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  invariants:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: invariantly-dev/invariantly@8f3b621ab10eb28fd494864f41b2e33a181c8d85   # PR #43 head
