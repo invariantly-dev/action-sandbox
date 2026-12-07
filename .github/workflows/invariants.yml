@@ -33,7 +33,7 @@ jobs:
       - name: "expect: a known fixture branch (qa/advisory or qa/uncovered)"
         run: |
           case "$BRANCH" in
-            qa/advisory|qa/uncovered) echo "fixture branch: $BRANCH" ;;
+            qa/advisory|qa/uncovered|qa/negative-flip) echo "fixture branch: $BRANCH" ;;
             *) echo "::error::no expectation for branch '$BRANCH': add one to $GITHUB_WORKFLOW_REF"; exit 1 ;;
           esac
 
@@ -60,7 +60,7 @@ jobs:
           sed 's/^/| /' action.log
 
       - name: "expect: success + contract-path advisory (qa/advisory)"
-        if: github.head_ref == 'qa/advisory'
+        if: github.head_ref == 'qa/advisory' || github.head_ref == 'qa/negative-flip'   # NEGATIVE: wrong expectation on purpose
         run: |
           has()   { if grep -qF -- "$1" action.log; then echo "ok: has \"$1\""; else echo "::error::missing \"$1\""; fail=1; fi; }
           lacks() { if grep -qF -- "$1" action.log; then echo "::error::unexpected \"$1\""; fail=1; else echo "ok: lacks \"$1\""; fi; }
