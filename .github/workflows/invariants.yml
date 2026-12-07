@@ -1,12 +1,87 @@
 name: invariants
 on: pull_request
-permissions:
-  contents: read
+permissions: {}
+# Self-asserting fixture: the Action runs with continue-on-error, then the 'expect' job
+# reads the Action job's log and fails unless the Action behaved as expected for this
+# PR branch. Green means "the Action did what this fixture expects", not "the check passed".
 jobs:
   invariants:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      outcome: ${{ steps.inv.outcome }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: invariantly-dev/invariantly@8f3b621ab10eb28fd494864f41b2e33a181c8d85   # PR #43 head
+      - id: inv
+        continue-on-error: true
+        uses: invariantly-dev/invariantly@5d130629b3a9b3956aa8ce81f54687f1c5ec2610   # invariantly #43 merge
+
+  expect:
+    needs: invariants
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read   # to read the invariants job's log; that job itself gets no such token
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRANCH: ${{ github.head_ref }}
+      OUTCOME: ${{ needs.invariants.outputs.outcome }}
+    steps:
+      - name: "expect: a known fixture branch (qa/advisory or qa/uncovered)"
+        run: |
+          case "$BRANCH" in
+            qa/advisory|qa/uncovered) echo "fixture branch: $BRANCH" ;;
+            *) echo "::error::no expectation for branch '$BRANCH': add one to $GITHUB_WORKFLOW_REF"; exit 1 ;;
+          esac
+
+      - name: "read: the Action job's log"
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          job_id="$(gh api "repos/$repo/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" \
+            --jq '.jobs[] | select(.name == "invariants") | .id')"
+          if [ -z "$job_id" ] || [ "$(printf '%s\n' "$job_id" | wc -l)" -ne 1 ]; then
+            echo "::error::expected exactly one 'invariants' job in this run, got: '$job_id'"; exit 1
+          fi
+          # Logs can lag a few seconds behind the job's completion.
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            if gh api "repos/$repo/actions/jobs/$job_id/logs" > job.log 2> err.txt && [ -s job.log ]; then break; fi
+            echo "log not ready (attempt $attempt): $(cat err.txt)"; sleep 6
+          done
+          [ -s job.log ] || { echo "::error::could not download the log of job $job_id"; exit 1; }
+          # Keep only the Action's own step, from its run.mjs start to its end-action marker.
+          sed -n '/##\[start-action display=Run invariantly check;/,/##\[end-action id=[^;]*__run;/p' job.log > action.log
+          [ -s action.log ] || { echo "::error::the Action's 'Run invariantly check' step is not in the log of job $job_id"; exit 1; }
+          tail -n 1 action.log | grep -qF '##[end-action id=' || { echo "::error::the Action step's end-action marker is missing from the log of job $job_id"; exit 1; }
+          echo "Action job $job_id, outcome '$OUTCOME'. Its 'Run invariantly check' step (prefixed, so nothing below acts as a workflow command):"
+          sed 's/^/| /' action.log
+
+      - name: "expect: success + contract-path advisory (qa/advisory)"
+        if: github.head_ref == 'qa/advisory'
+        run: |
+          has()   { if grep -qF -- "$1" action.log; then echo "ok: has \"$1\""; else echo "::error::missing \"$1\""; fail=1; fi; }
+          lacks() { if grep -qF -- "$1" action.log; then echo "::error::unexpected \"$1\""; fail=1; else echo "ok: lacks \"$1\""; fi; }
+          fail=0
+          [ "$OUTCOME" = success ] && echo 'ok: outcome success' || { echo "::error::outcome '$OUTCOME', expected success"; fail=1; }
+          has 'outcome=success;'
+          lacks 'Process completed with exit code'
+          has '✅ every rule has an active test'
+          has '⚑ Contract change (advisory — does not fail this job)'
+          has 'contract-path  api/README.md'
+          exit $fail
+
+      - name: "expect: exit 1, names INV-02 (qa/uncovered)"
+        if: github.head_ref == 'qa/uncovered'
+        run: |
+          has()   { if grep -qF -- "$1" action.log; then echo "ok: has \"$1\""; else echo "::error::missing \"$1\""; fail=1; fi; }
+          lacks() { if grep -qF -- "$1" action.log; then echo "::error::unexpected \"$1\""; fail=1; else echo "ok: lacks \"$1\""; fi; }
+          fail=0
+          [ "$OUTCOME" = failure ] && echo 'ok: outcome failure' || { echo "::error::outcome '$OUTCOME', expected failure"; fail=1; }
+          has 'outcome=failure;'
+          has 'Process completed with exit code 1.'
+          has '❌ invariants.yaml: 1 problem(s)'
+          has 'INV-02  no active test'
+          exit $fail
