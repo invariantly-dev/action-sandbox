@@ -48,7 +48,7 @@ jobs:
           fi
           # Logs can lag a few seconds behind the job's completion.
           for attempt in 1 2 3 4 5 6 7 8 9 10; do
-            if gh api "repos/$repo/actions/jobs/$job_id/logs" > job.log 2> err.txt && [ -s job.log ]; then break; fi
+            if gh api --allow-escape-sequences "repos/$repo/actions/jobs/$job_id/logs" > job.log 2> err.txt && [ -s job.log ]; then break; fi
             echo "log not ready (attempt $attempt): $(cat err.txt)"; sleep 6
           done
           [ -s job.log ] || { echo "::error::could not download the log of job $job_id"; exit 1; }
